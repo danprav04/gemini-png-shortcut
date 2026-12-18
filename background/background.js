@@ -414,37 +414,41 @@ chrome.runtime.onInstalled.addListener(async () => {
   await syncHostConfig();
 });
 
+async function ensureStartedIfEnabled() {
+  const state = await getStoredState();
+  if (
+    state[STORAGE_KEYS.ENABLED] &&
+    !nativePort &&
+    state[STORAGE_KEYS.WATCHER_STATUS] !== WATCHER_STATUS.HOST_MISSING
+  ) {
+    await syncHostConfig();
+  } else {
+    await updateBadge();
+  }
+}
+
 chrome.runtime.onStartup.addListener(async () => {
   await syncHostConfig();
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ENSURE_HOST_ALARM) {
-    const state = await getStoredState();
-    if (
-      state[STORAGE_KEYS.ENABLED] &&
-      !nativePort &&
-      state[STORAGE_KEYS.WATCHER_STATUS] !== WATCHER_STATUS.HOST_MISSING
-    ) {
-      await syncHostConfig();
-    } else {
-      await updateBadge();
-    }
+    await ensureStartedIfEnabled();
   }
 });
 
 chrome.tabs.onActivated.addListener(async () => {
-  await updateBadge();
+  await ensureStartedIfEnabled();
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   if (changeInfo.url || changeInfo.status === 'complete') {
-    await updateBadge();
+    await ensureStartedIfEnabled();
   }
 });
 
 chrome.windows.onFocusChanged.addListener(async () => {
-  await updateBadge();
+  await ensureStartedIfEnabled();
 });
 
 const BACKGROUND_MESSAGE_TYPES = new Set([
@@ -465,6 +469,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     try {
       switch (message.type) {
         case MESSAGE_TYPES.GET_STATUS: {
+          await ensureStartedIfEnabled();
           const state = await getStoredState();
           const geminiTab = await getActiveGeminiTab();
           sendResponse({

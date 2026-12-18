@@ -237,7 +237,8 @@ body {
 }
 
 .primary-btn,
-.secondary-btn {
+.secondary-btn,
+.power-btn {
   border: none;
   border-radius: 8px;
   padding: 7px 11px;
@@ -246,6 +247,39 @@ body {
   cursor: pointer;
   transition: background-color 140ms ease;
   white-space: nowrap;
+}
+
+.power-btn {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 12.5px;
+}
+
+.power-btn.turn-on {
+  background: var(--green);
+  color: #052e16;
+}
+
+.power-btn.turn-on:hover {
+  background: #10b981;
+}
+
+.power-btn.turn-off {
+  background: #334155;
+  color: var(--text);
+}
+
+.power-btn.turn-off:hover {
+  background: #475569;
+}
+
+.power-btn.restart {
+  background: var(--amber);
+  color: #1e293b;
+}
+
+.power-btn.restart:hover {
+  background: #f59e0b;
 }
 
 .primary-btn {

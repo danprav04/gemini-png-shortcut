@@ -13,6 +13,7 @@ const watcherDotEl = document.getElementById('watcherDot');
 const watcherStatusTextEl = document.getElementById('watcherStatusText');
 
 const folderBoxEl = document.getElementById('folderBox');
+const powerBtn = document.getElementById('powerBtn');
 const folderInputEl = document.getElementById('folderInput');
 const savePathBtn = document.getElementById('savePathBtn');
 const browseBtn = document.getElementById('browseBtn');
@@ -74,18 +75,25 @@ function renderState(status) {
   if (!enabled) {
     setDotColor(watcherDotEl, '');
     watcherStatusTextEl.textContent = `Paused (${folderName})`;
+    powerBtn.className = 'power-btn turn-on';
+    powerBtn.textContent = 'Turn On Watcher';
   } else if (watcherStatus === WATCHER_STATUS.WATCHING) {
     setDotColor(watcherDotEl, 'green');
     watcherStatusTextEl.textContent = `Watching: ${folderName}`;
+    powerBtn.className = 'power-btn turn-off';
+    powerBtn.textContent = 'Turn Off Watcher';
   } else if (watcherStatus === WATCHER_STATUS.HOST_MISSING) {
     setDotColor(watcherDotEl, 'amber');
     watcherStatusTextEl.textContent = 'Local watcher not registered';
+    powerBtn.className = 'power-btn hidden';
     folderBoxEl.classList.add('hidden');
     hostMissingBoxEl.classList.remove('hidden');
     installCmdInputEl.value = `powershell -ExecutionPolicy Bypass -File .\\native-host\\install.ps1 -ExtensionId ${extId}`;
   } else {
     setDotColor(watcherDotEl, 'red');
     watcherStatusTextEl.textContent = 'Folder watcher error';
+    powerBtn.className = 'power-btn restart';
+    powerBtn.textContent = 'Turn On / Restart Watcher';
   }
 
   if (document.activeElement !== folderInputEl) {
@@ -127,6 +135,7 @@ async function refreshStatus() {
 
 toggleEnabledEl.addEventListener('change', async () => {
   toggleEnabledEl.disabled = true;
+  powerBtn.disabled = true;
   try {
     await chrome.runtime.sendMessage({
       type: MESSAGE_TYPES.SET_ENABLED,
@@ -135,6 +144,33 @@ toggleEnabledEl.addEventListener('change', async () => {
     await refreshStatus();
   } finally {
     toggleEnabledEl.disabled = false;
+    powerBtn.disabled = false;
+  }
+});
+
+powerBtn.addEventListener('click', async () => {
+  toggleEnabledEl.disabled = true;
+  powerBtn.disabled = true;
+  try {
+    if (!toggleEnabledEl.checked) {
+      await chrome.runtime.sendMessage({
+        type: MESSAGE_TYPES.SET_ENABLED,
+        enabled: true
+      });
+    } else if (powerBtn.classList.contains('restart')) {
+      await chrome.runtime.sendMessage({
+        type: MESSAGE_TYPES.RETRY_HOST
+      });
+    } else {
+      await chrome.runtime.sendMessage({
+        type: MESSAGE_TYPES.SET_ENABLED,
+        enabled: false
+      });
+    }
+    await refreshStatus();
+  } finally {
+    toggleEnabledEl.disabled = false;
+    powerBtn.disabled = false;
   }
 });
 

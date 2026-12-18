@@ -189,6 +189,7 @@ test('background service worker forwards PNGs from native host only when enabled
   const postedToHost = [];
   const hostMessageListeners = [];
   const hostDisconnectListeners = [];
+  const startupListeners = [];
   let activeUrl = 'https://www.youtube.com/watch?v=123';
   let nextDisconnectError = '';
 
@@ -250,7 +251,11 @@ test('background service worker forwards PNGs from native host only when enabled
         return `chrome-extension://${DEFAULT_EXTENSION_ID}/${p}`;
       },
       onInstalled: { addListener() {} },
-      onStartup: { addListener() {} },
+      onStartup: {
+        addListener(fn) {
+          startupListeners.push(fn);
+        }
+      },
       onMessage: {
         addListener(fn) {
           messageListeners.push(fn);
@@ -283,10 +288,18 @@ test('background service worker forwards PNGs from native host only when enabled
       assert.equal(keepOpen, true);
     });
 
-  // Connect native host via RETRY_HOST.
-  await sendToBg({ type: 'RETRY_HOST' });
+  // Browser startup connects native host automatically when enabled.
+  assert.equal(startupListeners.length, 1);
+  await startupListeners[0]();
+  assert.equal(postedToHost.length, 1);
   assert.equal(postedToHost[0].type, 'SET_CONFIG');
   assert.equal(postedToHost[0].enabled, true);
+
+  // Reconnect native host via RETRY_HOST.
+  await sendToBg({ type: 'RETRY_HOST' });
+  assert.equal(postedToHost.length, 2);
+  assert.equal(postedToHost[1].type, 'SET_CONFIG');
+  assert.equal(postedToHost[1].enabled, true);
 
   // Host reports active watching on Downloads.
   hostMessageListeners[0]({
