@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Gemini PNG Shortcut — Folder Setup</title>
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body>
+  <main class="container">
+    <section class="panel">
+      <header class="hero">
+        <img src="../icons/icon-128.png" alt="" width="48" height="48" class="logo">
+        <div>
+          <h1>Gemini PNG Shortcut</h1>
+          <p class="subtitle">Connect your Downloads folder to auto-attach new PNGs while on Gemini.</p>
+        </div>
+      </header>
+
+      <div id="statusBanner" class="banner">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusMessage">Checking folder permissions…</span>
+      </div>
+
+      <div class="info-box">
+        <ul>
+          <li>Only <strong>newly created or saved <code>.png</code> files</strong> are attached — existing PNGs in your folder are ignored.</li>
+          <li>Uploads only happen when the extension is <strong>ON</strong> and your active tab is <strong>gemini.google.com</strong>.</li>
+          <li>Read-only folder access; your files stay local and are never modified or deleted.</li>
+        </ul>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="reconnectBtn" class="btn primary hidden">Restore Folder Access</button>
+        <button type="button" id="pickBtn" class="btn primary">Select Downloads Folder</button>
+        <button type="button" id="returnBtn" class="btn success hidden">Return to Gemini</button>
+        <button type="button" id="disconnectBtn" class="btn ghost hidden">Disconnect</button>
+      </div>
+
+      <p id="errorText" class="error-text hidden"></p>
+    </section>
+  </main>
+
+  <script type="module" src="setup.js"></script>
+</body>
+</html>

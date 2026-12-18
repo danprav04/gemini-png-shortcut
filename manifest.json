@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini PNG Shortcut",
+  "version": "1.0.0",
+  "description": "Watches your Downloads folder and automatically attaches newly added PNG files to your active Gemini chat.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Gemini PNG Shortcut",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_page": "setup/setup.html",
+  "permissions": [
+    "storage",
+    "tabs",
+    "offscreen",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/gemini-uploader.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

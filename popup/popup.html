@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Gemini PNG Shortcut</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="card">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="" class="logo" width="24" height="24">
+        <div>
+          <h1 class="title">Gemini PNG Shortcut</h1>
+          <p class="subtitle">Auto-attach new PNGs</p>
+        </div>
+      </div>
+
+      <label class="switch" title="Enable or disable watching Downloads">
+        <input type="checkbox" id="toggleEnabled" role="switch" aria-label="Toggle Gemini PNG Shortcut">
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="status-list">
+      <div class="status-row">
+        <span class="dot" id="tabDot"></span>
+        <span class="status-text" id="tabStatusText">Checking active tab…</span>
+      </div>
+
+      <div class="status-row">
+        <span class="dot" id="watcherDot"></span>
+        <span class="status-text" id="watcherStatusText">Checking folder watcher…</span>
+        <button type="button" id="changeFolderBtn" class="link-btn hidden">Change</button>
+      </div>
+    </section>
+
+    <section id="actionBox" class="action-box hidden">
+      <p id="actionHint" class="action-hint"></p>
+      <button type="button" id="setupBtn" class="primary-btn">Select Downloads Folder</button>
+    </section>
+
+    <footer class="footer">
+      <span id="lastActivityText" class="muted">Waiting for new PNGs on gemini.google.com</span>
+    </footer>
+  </main>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
