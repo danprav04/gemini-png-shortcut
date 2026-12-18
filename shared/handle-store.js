@@ -1,7 +1,8 @@
 const DB_NAME = 'gemini-png-shortcut-db';
 const DB_VERSION = 1;
 const STORE_NAME = 'handles';
-const DOWNLOADS_DIR_KEY = 'downloadsDir';
+const WATCHED_DIR_KEY = 'watchedDir';
+const LEGACY_DIR_KEY = 'downloadsDir';
 
 /**
  * Open the extension IndexedDB database for persisting FileSystemHandles.
@@ -24,17 +25,25 @@ function openHandleDb() {
 }
 
 /**
- * Retrieve the persisted FileSystemDirectoryHandle for the Downloads folder.
+ * Retrieve the persisted FileSystemDirectoryHandle for the watched folder.
  * @returns {Promise<FileSystemDirectoryHandle | null>}
  */
-export async function getDownloadsDirHandle() {
+export async function getWatchedDirHandle() {
   const db = await openHandleDb();
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(DOWNLOADS_DIR_KEY);
-      req.onsuccess = () => resolve(req.result || null);
+      const req = store.get(WATCHED_DIR_KEY);
+      req.onsuccess = () => {
+        if (req.result) {
+          resolve(req.result);
+          return;
+        }
+        const legacyReq = store.get(LEGACY_DIR_KEY);
+        legacyReq.onsuccess = () => resolve(legacyReq.result || null);
+        legacyReq.onerror = () => reject(legacyReq.error || new Error('Failed to read directory handle'));
+      };
       req.onerror = () => reject(req.error || new Error('Failed to read directory handle'));
     });
   } finally {
@@ -47,13 +56,14 @@ export async function getDownloadsDirHandle() {
  * @param {FileSystemDirectoryHandle} handle
  * @returns {Promise<void>}
  */
-export async function saveDownloadsDirHandle(handle) {
+export async function saveWatchedDirHandle(handle) {
   const db = await openHandleDb();
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      store.put(handle, DOWNLOADS_DIR_KEY);
+      store.put(handle, WATCHED_DIR_KEY);
+      store.delete(LEGACY_DIR_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('Failed to save directory handle'));
     });
@@ -66,13 +76,14 @@ export async function saveDownloadsDirHandle(handle) {
  * Remove any persisted FileSystemDirectoryHandle.
  * @returns {Promise<void>}
  */
-export async function clearDownloadsDirHandle() {
+export async function clearWatchedDirHandle() {
   const db = await openHandleDb();
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      store.delete(DOWNLOADS_DIR_KEY);
+      store.delete(WATCHED_DIR_KEY);
+      store.delete(LEGACY_DIR_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('Failed to clear directory handle'));
     });

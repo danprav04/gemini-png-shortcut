@@ -12,7 +12,7 @@
         <img src="../icons/icon-128.png" alt="" width="48" height="48" class="logo">
         <div>
           <h1>Gemini PNG Shortcut</h1>
-          <p class="subtitle">Connect your Downloads folder to auto-attach new PNGs while on Gemini.</p>
+          <p class="subtitle">Choose a folder to watch and auto-attach new PNGs while on Gemini.</p>
         </div>
       </header>
 
@@ -23,7 +23,8 @@
 
       <div class="info-box">
         <ul>
-          <li>Only <strong>newly created or saved <code>.png</code> files</strong> are attached — existing PNGs in your folder are ignored.</li>
+          <li>Pick any custom folder or subfolder (for example <code>Downloads\gemini-png</code> or a dedicated PNG folder — Chrome blocks selecting root <code>Downloads</code>, <code>Desktop</code>, or <code>Documents</code> directly).</li>
+          <li>Only <strong>newly created or saved <code>.png</code> files</strong> are attached — existing PNGs in the folder are ignored.</li>
           <li>Uploads only happen when the extension is <strong>ON</strong> and your active tab is <strong>gemini.google.com</strong>.</li>
           <li>Read-only folder access; your files stay local and are never modified or deleted.</li>
         </ul>
@@ -31,7 +32,7 @@
 
       <div class="actions">
         <button type="button" id="reconnectBtn" class="btn primary hidden">Restore Folder Access</button>
-        <button type="button" id="pickBtn" class="btn primary">Select Downloads Folder</button>
+        <button type="button" id="pickBtn" class="btn primary">Select Watch Folder</button>
         <button type="button" id="returnBtn" class="btn success hidden">Return to Gemini</button>
         <button type="button" id="disconnectBtn" class="btn ghost hidden">Disconnect</button>
       </div>

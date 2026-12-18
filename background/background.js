@@ -5,7 +5,7 @@ import {
   isGeminiUrl
 } from '../shared/utils.js';
 import {
-  getDownloadsDirHandle,
+  getWatchedDirHandle,
   queryHandlePermission
 } from '../shared/handle-store.js';
 
@@ -78,7 +78,7 @@ async function ensureOffscreenDocument() {
   creatingOffscreenPromise = chrome.offscreen.createDocument({
     url: OFFSCREEN_PATH,
     reasons: [chrome.offscreen.Reason.BLOBS],
-    justification: 'Observe the user-selected Downloads folder with FileSystemObserver and read new PNG files.'
+    justification: 'Observe the user-selected folder with FileSystemObserver and read new PNG files.'
   });
   try {
     await creatingOffscreenPromise;
@@ -175,12 +175,12 @@ async function syncWatcherLifecycle() {
 
   let dirHandle = null;
   try {
-    dirHandle = await getDownloadsDirHandle();
+    dirHandle = await getWatchedDirHandle();
   } catch (err) {
     console.error('[GeminiPNG] Failed reading handle from IndexedDB:', err);
     await chrome.storage.local.set({
       [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.ERROR,
-      [STORAGE_KEYS.LAST_ERROR]: 'Failed to read saved Downloads folder handle.'
+      [STORAGE_KEYS.LAST_ERROR]: 'Failed to read saved folder handle.'
     });
     await updateBadge();
     return;
@@ -202,7 +202,7 @@ async function syncWatcherLifecycle() {
     await closeOffscreenDocument();
     await chrome.storage.local.set({
       [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.NEEDS_PERMISSION,
-      [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Downloads',
+      [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Selected folder',
       [STORAGE_KEYS.LAST_ERROR]: null
     });
     await updateBadge();
@@ -210,7 +210,7 @@ async function syncWatcherLifecycle() {
   }
 
   await chrome.storage.local.set({
-    [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Downloads'
+    [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Selected folder'
   });
 
   const alreadyOpen = await hasOffscreenDocument();

@@ -6,7 +6,7 @@ import {
   isPngFilename
 } from '../shared/utils.js';
 import {
-  getDownloadsDirHandle,
+  getWatchedDirHandle,
   queryHandlePermission
 } from '../shared/handle-store.js';
 
@@ -229,7 +229,7 @@ async function scanForNewPngs() {
     if (perm !== 'granted') {
       stopWatching();
       await notifyStatus(WATCHER_STATUS.NEEDS_PERMISSION, {
-        folderName: activeDirHandle.name || 'Downloads',
+        folderName: activeDirHandle.name || 'Selected folder',
         error: null
       });
     } else {
@@ -312,7 +312,7 @@ async function handleObserverRecords(records) {
 
 async function startWatching({ forceRebase = false } = {}) {
   try {
-    const dirHandle = await getDownloadsDirHandle();
+    const dirHandle = await getWatchedDirHandle();
     if (!dirHandle) {
       stopWatching();
       activeDirHandle = null;
@@ -325,7 +325,7 @@ async function startWatching({ forceRebase = false } = {}) {
       stopWatching();
       activeDirHandle = dirHandle;
       await notifyStatus(WATCHER_STATUS.NEEDS_PERMISSION, {
-        folderName: dirHandle.name || 'Downloads',
+        folderName: dirHandle.name || 'Selected folder',
         error: null
       });
       return;
@@ -341,7 +341,7 @@ async function startWatching({ forceRebase = false } = {}) {
     }
     if (sameHandle && (fsObserver || pollTimerId !== null) && !forceRebase) {
       await notifyStatus(WATCHER_STATUS.WATCHING, {
-        folderName: dirHandle.name || 'Downloads',
+        folderName: dirHandle.name || 'Selected folder',
         error: null
       });
       return;
@@ -371,7 +371,7 @@ async function startWatching({ forceRebase = false } = {}) {
     }
 
     await notifyStatus(WATCHER_STATUS.WATCHING, {
-      folderName: dirHandle.name || 'Downloads',
+      folderName: dirHandle.name || 'Selected folder',
       error: null
     });
   } catch (err) {

@@ -1,9 +1,9 @@
 import { MESSAGE_TYPES } from '../shared/utils.js';
 import {
-  clearDownloadsDirHandle,
-  getDownloadsDirHandle,
+  clearWatchedDirHandle,
+  getWatchedDirHandle,
   queryHandlePermission,
-  saveDownloadsDirHandle
+  saveWatchedDirHandle
 } from '../shared/handle-store.js';
 
 const statusDotEl = document.getElementById('statusDot');
@@ -31,19 +31,19 @@ function setStatus(color, text) {
 
 async function refreshSetupUi() {
   showError('');
-  const handle = await getDownloadsDirHandle();
+  const handle = await getWatchedDirHandle();
 
   if (!handle) {
-    setStatus('amber', 'No Downloads folder connected yet.');
+    setStatus('amber', 'No watch folder connected yet.');
     reconnectBtn.classList.add('hidden');
     returnBtn.classList.add('hidden');
     disconnectBtn.classList.add('hidden');
     pickBtn.className = 'btn primary';
-    pickBtn.textContent = 'Select Downloads Folder';
+    pickBtn.textContent = 'Select Watch Folder';
     return;
   }
 
-  const folderName = handle.name || 'Downloads';
+  const folderName = handle.name || 'Selected folder';
   const permission = await queryHandlePermission(handle, 'read');
 
   if (permission === 'granted') {
@@ -67,7 +67,7 @@ async function refreshSetupUi() {
 reconnectBtn.addEventListener('click', async () => {
   showError('');
   try {
-    const handle = await getDownloadsDirHandle();
+    const handle = await getWatchedDirHandle();
     if (!handle) {
       await refreshSetupUi();
       return;
@@ -76,7 +76,7 @@ reconnectBtn.addEventListener('click', async () => {
     if (result === 'granted') {
       await chrome.runtime.sendMessage({
         type: MESSAGE_TYPES.FOLDER_CONNECTED,
-        folderName: handle.name || 'Downloads'
+        folderName: handle.name || 'Selected folder'
       });
     } else {
       showError('Folder access was not granted. Click Restore Access to try again.');
@@ -91,7 +91,7 @@ pickBtn.addEventListener('click', async () => {
   showError('');
   try {
     const dirHandle = await window.showDirectoryPicker({
-      id: 'gemini-png-downloads',
+      id: 'gemini-png-watch-folder',
       mode: 'read',
       startIn: 'downloads'
     });
@@ -103,13 +103,19 @@ pickBtn.addEventListener('click', async () => {
         return;
       }
     }
-    await saveDownloadsDirHandle(dirHandle);
+    await saveWatchedDirHandle(dirHandle);
     await chrome.runtime.sendMessage({
       type: MESSAGE_TYPES.FOLDER_CONNECTED,
-      folderName: dirHandle.name || 'Downloads'
+      folderName: dirHandle.name || 'Selected folder'
     });
   } catch (err) {
     if (err?.name === 'AbortError') {
+      return;
+    }
+    if (err?.name === 'SecurityError' || err?.name === 'NotAllowedError') {
+      showError(
+        'Chrome restricts selecting root system folders (like Downloads, Desktop, or Documents). Please pick a subfolder or custom folder instead.'
+      );
       return;
     }
     showError(err?.message || 'Could not select folder.');
@@ -138,7 +144,7 @@ returnBtn.addEventListener('click', async () => {
 
 disconnectBtn.addEventListener('click', async () => {
   showError('');
-  await clearDownloadsDirHandle();
+  await clearWatchedDirHandle();
   await chrome.runtime.sendMessage({
     type: MESSAGE_TYPES.FOLDER_CONNECTED,
     folderName: null

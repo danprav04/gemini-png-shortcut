@@ -26,7 +26,7 @@ function setDotColor(dotEl, color) {
 function renderState(status) {
   const enabled = Boolean(status[STORAGE_KEYS.ENABLED]);
   const watcherStatus = status[STORAGE_KEYS.WATCHER_STATUS];
-  const folderName = status[STORAGE_KEYS.FOLDER_NAME] || 'Downloads';
+  const folderName = status[STORAGE_KEYS.FOLDER_NAME] || 'Selected folder';
   const lastUpload = status[STORAGE_KEYS.LAST_UPLOAD];
   const lastError = status[STORAGE_KEYS.LAST_ERROR];
   const onGeminiTab = Boolean(status.onGeminiTab);
@@ -53,7 +53,7 @@ function renderState(status) {
     setDotColor(watcherDotEl, '');
     watcherStatusTextEl.textContent =
       watcherStatus === WATCHER_STATUS.NOT_CONFIGURED
-        ? 'No Downloads folder selected'
+        ? 'No folder selected'
         : `Paused (${folderName})`;
     if (status[STORAGE_KEYS.FOLDER_NAME]) {
       changeFolderBtn.classList.remove('hidden');
@@ -67,7 +67,7 @@ function renderState(status) {
     watcherStatusTextEl.textContent = `Reconnect needed (${folderName})`;
     pendingSetupMode = 'reconnect';
     actionHintEl.textContent =
-      'Chrome needs a quick click to restore read access to your Downloads folder.';
+      'Chrome needs a quick click to restore read access to your watched folder.';
     setupBtn.textContent = `Reconnect ${folderName}`;
     actionBoxEl.classList.remove('hidden');
   } else if (watcherStatus === WATCHER_STATUS.NOT_CONFIGURED) {
@@ -75,15 +75,15 @@ function renderState(status) {
     watcherStatusTextEl.textContent = 'Folder not selected yet';
     pendingSetupMode = 'pick';
     actionHintEl.textContent =
-      'Choose your Downloads folder once so new PNGs upload automatically.';
-    setupBtn.textContent = 'Select Downloads Folder';
+      'Choose a folder once so new PNGs added there upload automatically.';
+    setupBtn.textContent = 'Select Watch Folder';
     actionBoxEl.classList.remove('hidden');
   } else {
     setDotColor(watcherDotEl, 'red');
     watcherStatusTextEl.textContent = 'Folder watcher error';
     pendingSetupMode = 'pick';
     actionHintEl.textContent = lastError || 'Could not watch the selected folder.';
-    setupBtn.textContent = 'Re-select Downloads Folder';
+    setupBtn.textContent = 'Re-select Watch Folder';
     actionBoxEl.classList.remove('hidden');
   }
 
