@@ -5,7 +5,7 @@ A lightweight Chrome extension (Manifest V3) that watches your `Downloads` folde
 ## Features
 
 - **Watches `Downloads` or any folder**: Uses a lightweight local Node.js Native Messaging watcher (`fs.watch`) so Chrome can monitor `Downloads`, `Quick Share`, or any folder directly without Chrome's File System Access folder blocklist or keeping any setup tab open.
-- **Active Gemini tab guard**: Only uploads when the extension toggle is **ON** and the active tab in your focused browser window is `https://gemini.google.com/*`.
+- **Active Gemini tab guard with catch-up**: Uploads immediately when the extension toggle is **ON** and the active tab in your focused browser window is `https://gemini.google.com/*`. If PNGs arrive while you're on another tab (or the window is minimized), up to 10 recent images are held and attached in order when you return to Gemini.
 - **Safe baseline**: Existing `.png` files already in the watched folder are ignored on startup — only newly appearing or updated PNGs are attached.
 - **Non-intrusive attachment**: Attaches the PNG directly into the active Gemini prompt box (ready for you to type and send) and displays a subtle status toast.
 - **Popup controls**: Toggle ON/OFF, edit or browse the watched folder path, and see live connection and last-upload status.

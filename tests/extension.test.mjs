@@ -190,7 +190,13 @@ test('background service worker forwards PNGs from native host only when enabled
   const hostMessageListeners = [];
   const hostDisconnectListeners = [];
   const startupListeners = [];
+  const activatedListeners = [];
+  const updatedListeners = [];
+  const focusChangedListeners = [];
+  const badgeHistory = [];
   let activeUrl = 'https://www.youtube.com/watch?v=123';
+  let activeWindowState = 'normal';
+  let activeTabStatus = 'complete';
   let nextDisconnectError = '';
 
   const mockPort = {
@@ -227,8 +233,8 @@ test('background service worker forwards PNGs from native host only when enabled
     windows: {
       async getLastFocused() {
         return {
-          state: 'normal',
-          tabs: [{ id: 42, active: true, url: activeUrl }]
+          state: activeWindowState,
+          tabs: [{ id: 42, active: true, url: activeUrl, status: activeTabStatus }]
         };
       }
     },
@@ -271,13 +277,27 @@ test('background service worker forwards PNGs from native host only when enabled
       async executeScript() {}
     },
     action: {
-      async setBadgeText() {},
+      async setBadgeText({ text }) {
+        badgeHistory.push(text);
+      },
       async setBadgeBackgroundColor() {}
     }
   };
-  globalThis.chrome.tabs.onActivated = { addListener() {} };
-  globalThis.chrome.tabs.onUpdated = { addListener() {} };
-  globalThis.chrome.windows.onFocusChanged = { addListener() {} };
+  globalThis.chrome.tabs.onActivated = {
+    addListener(fn) {
+      activatedListeners.push(fn);
+    }
+  };
+  globalThis.chrome.tabs.onUpdated = {
+    addListener(fn) {
+      updatedListeners.push(fn);
+    }
+  };
+  globalThis.chrome.windows.onFocusChanged = {
+    addListener(fn) {
+      focusChangedListeners.push(fn);
+    }
+  };
 
   await import('../background/background.js');
   assert.equal(messageListeners.length, 1);
@@ -313,30 +333,103 @@ test('background service worker forwards PNGs from native host only when enabled
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(store.watcherStatus, 'watching');
 
-  // 1. Non-Gemini tab must ignore PNG_APPEARED.
-  const nonGeminiRes = await sendToBg({
-    type: 'PNG_APPEARED',
-    fileName: 'shot.png',
-    dataUrl: 'data:image/png;base64,AA=='
-  });
-  assert.deepEqual(nonGeminiRes, { ok: false, reason: 'not_on_gemini' });
+  // 1. Non-Gemini tab queues up to 10 recent PNGs in FIFO order (evicting oldest).
+  for (let i = 1; i <= 12; i++) {
+    const res = await sendToBg({
+      type: 'PNG_APPEARED',
+      fileName: `shot-${i}.png`,
+      dataUrl: `data:image/png;base64,AA==`
+    });
+    assert.deepEqual(res, { ok: false, reason: 'not_on_gemini' });
+  }
   assert.equal(sentTabMessages.length, 0);
+  assert.equal(badgeHistory.at(-1), '10');
+
+  const pendingStatus = await sendToBg({ type: 'GET_STATUS' });
+  assert.equal(pendingStatus.pendingCount, 10);
+  assert.equal(pendingStatus.pendingFileName, 'shot-12.png');
+
+  // Returning to Gemini while the tab is still loading keeps all 10 queued.
+  activeUrl = 'https://gemini.google.com/app';
+  activeTabStatus = 'loading';
+  await activatedListeners[0]({ tabId: 42 });
+  assert.equal(sentTabMessages.length, 0);
+  assert.equal(badgeHistory.at(-1), '10');
+
+  // Concurrent tab/window events once loading completes flush shots 3..12 in order exactly once.
+  activeTabStatus = 'complete';
+  await Promise.all([
+    updatedListeners[0](42, { status: 'complete' }),
+    focusChangedListeners[0](1)
+  ]);
+  assert.deepEqual(
+    sentTabMessages.map((entry) => entry.msg.fileName),
+    ['shot-3.png', 'shot-4.png', 'shot-5.png', 'shot-6.png', 'shot-7.png', 'shot-8.png', 'shot-9.png', 'shot-10.png', 'shot-11.png', 'shot-12.png']
+  );
+  assert.equal(badgeHistory.at(-1), 'OK');
+
+  // Switching back again does not re-attach already delivered images.
+  await activatedListeners[0]({ tabId: 42 });
+  assert.equal(sentTabMessages.length, 10);
+
+  const flushedStatus = await sendToBg({ type: 'GET_STATUS' });
+  assert.equal(flushedStatus.pendingCount, 0);
+  assert.equal(flushedStatus.pendingFileName, null);
 
   // 2. Chunked PNG from native host while on active Gemini tab attaches cleanly.
-  activeUrl = 'https://gemini.google.com/app';
   hostMessageListeners[0]({ type: 'PNG_START', transferId: 'x1', fileName: 'chunked.png', totalChunks: 2 });
   hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x1', index: 0, data: 'QUFB' });
   hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x1', index: 1, data: 'QkJC' });
   hostMessageListeners[0]({ type: 'PNG_END', transferId: 'x1' });
   await new Promise((r) => setTimeout(r, 30));
 
-  assert.equal(sentTabMessages.length, 1);
-  assert.equal(sentTabMessages[0].tabId, 42);
-  assert.equal(sentTabMessages[0].msg.fileName, 'chunked.png');
-  assert.equal(sentTabMessages[0].msg.dataUrl, 'data:image/png;base64,QUFBQkJC');
+  assert.equal(sentTabMessages.length, 11);
+  assert.equal(sentTabMessages[10].tabId, 42);
+  assert.equal(sentTabMessages[10].msg.fileName, 'chunked.png');
+  assert.equal(sentTabMessages[10].msg.dataUrl, 'data:image/png;base64,QUFBQkJC');
   assert.equal(store.lastUpload?.status, 'success');
 
-  // 3. Toggled OFF ignores PNGs.
+  // 3. Chunked PNG arriving while window is minimized attaches when window is restored.
+  activeWindowState = 'minimized';
+  hostMessageListeners[0]({ type: 'PNG_START', transferId: 'x2', fileName: 'while-minimized.png', totalChunks: 2 });
+  hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x2', index: 0, data: 'Q0ND' });
+  hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x2', index: 1, data: 'RERE' });
+  hostMessageListeners[0]({ type: 'PNG_END', transferId: 'x2' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(sentTabMessages.length, 11);
+
+  activeWindowState = 'normal';
+  await focusChangedListeners[0](1);
+  assert.equal(sentTabMessages.length, 12);
+  assert.equal(sentTabMessages[11].msg.fileName, 'while-minimized.png');
+  assert.equal(sentTabMessages[11].msg.dataUrl, 'data:image/png;base64,Q0NDRERE');
+
+  // 4. Direct arrival while older PNGs are still queued preserves FIFO order.
+  activeUrl = 'https://www.youtube.com/watch?v=123';
+  await sendToBg({
+    type: 'PNG_APPEARED',
+    fileName: 'queued-first.png',
+    dataUrl: 'data:image/png;base64,AA=='
+  });
+  activeUrl = 'https://gemini.google.com/app';
+  const directRes = await sendToBg({
+    type: 'PNG_APPEARED',
+    fileName: 'direct-second.png',
+    dataUrl: 'data:image/png;base64,AQ=='
+  });
+  assert.deepEqual(directRes, { ok: true, queued: true });
+  assert.deepEqual(
+    sentTabMessages.slice(12).map((entry) => entry.msg.fileName),
+    ['queued-first.png', 'direct-second.png']
+  );
+
+  // 5. Turning the extension OFF clears all queued PNGs and ignores new ones.
+  activeUrl = 'https://www.youtube.com/watch?v=123';
+  await sendToBg({
+    type: 'PNG_APPEARED',
+    fileName: 'dropped-on-disable.png',
+    dataUrl: 'data:image/png;base64,AA=='
+  });
   await sendToBg({ type: 'SET_ENABLED', enabled: false });
   assert.equal(store.enabled, false);
   const disabledRes = await sendToBg({
@@ -345,10 +438,15 @@ test('background service worker forwards PNGs from native host only when enabled
     dataUrl: 'data:image/png;base64,AA=='
   });
   assert.deepEqual(disabledRes, { ok: false, reason: 'disabled' });
-  assert.equal(sentTabMessages.length, 1);
+  assert.equal(sentTabMessages.length, 14);
 
-  // 4. Missing native host disconnect reports host_missing when enabled.
+  // Re-enabling and returning to Gemini must not attach cleared images.
   await sendToBg({ type: 'SET_ENABLED', enabled: true });
+  activeUrl = 'https://gemini.google.com/app';
+  await activatedListeners[0]({ tabId: 42 });
+  assert.equal(sentTabMessages.length, 14);
+
+  // 6. Missing native host disconnect reports host_missing when enabled.
   nextDisconnectError = 'Specified native messaging host not found.';
   globalThis.chrome.runtime.lastError = { message: nextDisconnectError };
   await hostDisconnectListeners.at(-1)();

@@ -49,6 +49,8 @@ function renderState(status) {
   const lastUpload = status[STORAGE_KEYS.LAST_UPLOAD];
   const lastError = status[STORAGE_KEYS.LAST_ERROR];
   const onGeminiTab = Boolean(status.onGeminiTab);
+  const pendingCount = Number(status.pendingCount) || 0;
+  const pendingFileName = status.pendingFileName || null;
   const extId = status.extensionId || DEFAULT_EXTENSION_ID;
 
   currentSavedPath = watchPath || defaultPath;
@@ -64,6 +66,12 @@ function renderState(status) {
   } else if (onGeminiTab) {
     setDotColor(tabDotEl, 'green');
     tabStatusTextEl.textContent = 'Gemini tab active — ready';
+  } else if (pendingCount > 0) {
+    setDotColor(tabDotEl, 'amber');
+    tabStatusTextEl.textContent =
+      pendingCount === 1
+        ? 'Not on Gemini — 1 image queued'
+        : `Not on Gemini — ${pendingCount} images queued`;
   } else {
     setDotColor(tabDotEl, 'amber');
     tabStatusTextEl.textContent = 'Not on Gemini — uploads paused';
@@ -107,7 +115,12 @@ function renderState(status) {
   browseBtn.disabled = !enabled || watcherStatus === WATCHER_STATUS.HOST_MISSING;
 
   footerEl.classList.remove('error');
-  if (lastUpload?.status === 'success') {
+  if (enabled && pendingCount > 0) {
+    lastActivityTextEl.textContent =
+      pendingCount === 1 && pendingFileName
+        ? `Queued for Gemini: ${pendingFileName}`
+        : `Queued for Gemini: ${pendingCount} images (latest: ${pendingFileName})`;
+  } else if (lastUpload?.status === 'success') {
     const rel = formatRelativeTime(lastUpload.timestamp);
     lastActivityTextEl.textContent = `Last attached: ${lastUpload.fileName} (${rel})`;
   } else if (lastUpload?.status === 'error') {

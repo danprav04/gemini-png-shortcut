@@ -8,11 +8,14 @@ import {
 } from '../shared/utils.js';
 
 const ENSURE_HOST_ALARM = 'ensure-native-host';
+const MAX_PENDING_PNGS = 10;
 
 // Active Native Messaging port & chunk reassembly buffer while SW stays alive on the open port.
 let nativePort = null;
 const pendingTransfers = new Map();
 let pendingFolderPickResolve = null;
+let pendingPngs = [];
+let isFlushingPending = false;
 
 /**
  * Read current extension state from chrome.storage.local with defaults.
@@ -75,6 +78,12 @@ async function updateBadge() {
   }
 
   const geminiTab = await getActiveGeminiTab();
+  if (pendingPngs.length > 0 && (!geminiTab || geminiTab.status === 'loading')) {
+    await chrome.action.setBadgeText({ text: String(pendingPngs.length) });
+    await chrome.action.setBadgeBackgroundColor({ color: '#3B82F6' });
+    return;
+  }
+
   await chrome.action.setBadgeText({ text: 'ON' });
   await chrome.action.setBadgeBackgroundColor({
     color: geminiTab ? '#10B981' : '#475569'
@@ -108,19 +117,11 @@ async function ensureContentScript(tabId) {
 }
 
 /**
- * Forward a newly detected PNG to the active Gemini tab if one is currently active.
+ * Deliver a PNG payload to the specified active Gemini tab and record status.
+ * @param {chrome.tabs.Tab} geminiTab
+ * @param {{ fileName: string, dataUrl: string }} payload
  */
-async function handlePngAppeared(payload) {
-  const state = await getStoredState();
-  if (!state[STORAGE_KEYS.ENABLED]) {
-    return { ok: false, reason: 'disabled' };
-  }
-
-  const geminiTab = await getActiveGeminiTab();
-  if (!geminiTab || typeof geminiTab.id !== 'number') {
-    return { ok: false, reason: 'not_on_gemini' };
-  }
-
+async function sendPngToGeminiTab(geminiTab, payload) {
   const uploadMessage = {
     type: MESSAGE_TYPES.UPLOAD_PNG,
     fileName: payload.fileName,
@@ -145,6 +146,7 @@ async function handlePngAppeared(payload) {
         },
         [STORAGE_KEYS.LAST_ERROR]: errorMsg
       });
+      await updateBadge();
       return { ok: false, error: errorMsg };
     }
   }
@@ -173,7 +175,87 @@ async function handlePngAppeared(payload) {
     },
     [STORAGE_KEYS.LAST_ERROR]: errorMsg
   });
+  await updateBadge();
   return { ok: false, error: errorMsg };
+}
+
+function enqueuePendingPng(payload) {
+  pendingPngs.push({
+    fileName: payload.fileName,
+    dataUrl: payload.dataUrl
+  });
+  if (pendingPngs.length > MAX_PENDING_PNGS) {
+    pendingPngs.splice(0, pendingPngs.length - MAX_PENDING_PNGS);
+  }
+}
+
+/**
+ * Forward a newly detected PNG to the active Gemini tab, or queue up to 10 recent images until the user returns.
+ */
+async function handlePngAppeared(payload) {
+  const state = await getStoredState();
+  if (!state[STORAGE_KEYS.ENABLED]) {
+    pendingPngs = [];
+    return { ok: false, reason: 'disabled' };
+  }
+
+  const geminiTab = await getActiveGeminiTab();
+  if (!geminiTab || typeof geminiTab.id !== 'number') {
+    enqueuePendingPng(payload);
+    await updateBadge();
+    return { ok: false, reason: 'not_on_gemini' };
+  }
+
+  if (geminiTab.status === 'loading') {
+    enqueuePendingPng(payload);
+    await updateBadge();
+    return { ok: false, reason: 'tab_loading' };
+  }
+
+  // Keep strict FIFO order if queued images are waiting or mid-flush.
+  if (pendingPngs.length > 0 || isFlushingPending) {
+    enqueuePendingPng(payload);
+    if (!isFlushingPending) {
+      await flushPendingPngs();
+    }
+    return { ok: true, queued: true };
+  }
+
+  return sendPngToGeminiTab(geminiTab, payload);
+}
+
+/**
+ * Attach queued PNGs in FIFO order once an active Gemini tab is ready.
+ */
+async function flushPendingPngs() {
+  if (pendingPngs.length === 0 || isFlushingPending) {
+    return;
+  }
+
+  isFlushingPending = true;
+  try {
+    while (pendingPngs.length > 0) {
+      const state = await getStoredState();
+      if (!state[STORAGE_KEYS.ENABLED]) {
+        pendingPngs = [];
+        return;
+      }
+
+      const geminiTab = await getActiveGeminiTab();
+      if (!geminiTab || typeof geminiTab.id !== 'number' || geminiTab.status === 'loading') {
+        return;
+      }
+
+      if (pendingPngs.length === 0) {
+        return;
+      }
+
+      const candidate = pendingPngs.shift();
+      await sendPngToGeminiTab(geminiTab, candidate);
+    }
+  } finally {
+    isFlushingPending = false;
+  }
 }
 
 function handleHostMessage(message) {
@@ -340,6 +422,7 @@ async function syncHostConfig() {
   const enabled = Boolean(state[STORAGE_KEYS.ENABLED]);
 
   if (!enabled) {
+    pendingPngs = [];
     await chrome.alarms.clear(ENSURE_HOST_ALARM);
     disconnectNativeHost();
     await chrome.storage.local.set({
@@ -425,6 +508,7 @@ async function ensureStartedIfEnabled() {
   } else {
     await updateBadge();
   }
+  await flushPendingPngs();
 }
 
 chrome.runtime.onStartup.addListener(async () => {
@@ -476,7 +560,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ...state,
             extensionId: chrome.runtime?.id || DEFAULT_EXTENSION_ID,
             onGeminiTab: Boolean(geminiTab),
-            activeGeminiUrl: geminiTab?.url || null
+            activeGeminiUrl: geminiTab?.url || null,
+            pendingCount: pendingPngs.length,
+            pendingFileName: pendingPngs.at(-1)?.fileName || null
           });
           break;
         }
