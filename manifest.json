@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Gemini PNG Shortcut",
-  "version": "1.0.0",
-  "description": "Watches a chosen folder and automatically attaches newly added PNG files to your active Gemini chat.",
+  "version": "1.1.0",
+  "description": "Watches your Downloads (or chosen) folder and automatically attaches new PNG files to your active Gemini chat.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr7uvM7GQ93/hIOHn6vL075iBmiwquThzpDk9D71Q2IHbb4jRN7PFMV3pDYStMvU0TMaJhv4YSCPN1enM8wDG6/MsMJFDTjJPQ8aWVbSBG9SxWfCYZVUd1OJjz1bdHGceE5cNnc4BahnCb/WpwtDKM/Aj/mqXaCWGEemJut82SroQ6LZrJTcLra9bEV4vLv/NVIS0+yaITyvbf0HXQrpGzv5S+hAU04Cbs4oXba7Kox1Z2Z5pA0t0FgmV+BVsS+l6+7ULXsjROaIhECmggEvjkDSW0fxZNFKBuSF1fnqVwCAUfsyHM7z0rPK2SPYpcrGLa9JcMsg3zzhT7BDIkhzWtQIDAQAB",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -17,13 +18,12 @@
       "128": "icons/icon-128.png"
     }
   },
-  "options_page": "setup/setup.html",
   "permissions": [
     "storage",
     "tabs",
-    "offscreen",
     "scripting",
-    "alarms"
+    "alarms",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://gemini.google.com/*"

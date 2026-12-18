@@ -1,5 +1,8 @@
 export const GEMINI_ORIGIN = 'https://gemini.google.com';
 
+export const NATIVE_HOST_NAME = 'com.danprav.gemini_png_shortcut';
+export const DEFAULT_EXTENSION_ID = 'bonlplbekbobooghaeoebnakcepjnoga';
+
 export const PNG_SIGNATURE = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 ]);
@@ -7,6 +10,8 @@ export const PNG_SIGNATURE = new Uint8Array([
 export const STORAGE_KEYS = Object.freeze({
   ENABLED: 'enabled',
   WATCHER_STATUS: 'watcherStatus',
+  WATCH_PATH: 'watchPath',
+  DEFAULT_PATH: 'defaultPath',
   FOLDER_NAME: 'folderName',
   LAST_UPLOAD: 'lastUpload',
   LAST_ERROR: 'lastError'
@@ -14,8 +19,7 @@ export const STORAGE_KEYS = Object.freeze({
 
 export const WATCHER_STATUS = Object.freeze({
   OFF: 'off',
-  NOT_CONFIGURED: 'not_configured',
-  NEEDS_PERMISSION: 'needs_permission',
+  HOST_MISSING: 'host_missing',
   WATCHING: 'watching',
   ERROR: 'error'
 });
@@ -23,13 +27,11 @@ export const WATCHER_STATUS = Object.freeze({
 export const MESSAGE_TYPES = Object.freeze({
   GET_STATUS: 'GET_STATUS',
   SET_ENABLED: 'SET_ENABLED',
-  OPEN_SETUP: 'OPEN_SETUP',
-  FOLDER_CONNECTED: 'FOLDER_CONNECTED',
-  START_WATCHING: 'START_WATCHING',
-  WATCHER_STATUS_UPDATE: 'WATCHER_STATUS_UPDATE',
+  SET_WATCH_PATH: 'SET_WATCH_PATH',
+  BROWSE_FOLDER: 'BROWSE_FOLDER',
+  RETRY_HOST: 'RETRY_HOST',
   PNG_APPEARED: 'PNG_APPEARED',
-  UPLOAD_PNG: 'UPLOAD_PNG',
-  REBASE_BASELINE: 'REBASE_BASELINE'
+  UPLOAD_PNG: 'UPLOAD_PNG'
 });
 
 /**

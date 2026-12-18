@@ -1,4 +1,5 @@
 import {
+  DEFAULT_EXTENSION_ID,
   MESSAGE_TYPES,
   STORAGE_KEYS,
   WATCHER_STATUS,
@@ -10,26 +11,47 @@ const tabDotEl = document.getElementById('tabDot');
 const tabStatusTextEl = document.getElementById('tabStatusText');
 const watcherDotEl = document.getElementById('watcherDot');
 const watcherStatusTextEl = document.getElementById('watcherStatusText');
-const changeFolderBtn = document.getElementById('changeFolderBtn');
-const actionBoxEl = document.getElementById('actionBox');
-const actionHintEl = document.getElementById('actionHint');
-const setupBtn = document.getElementById('setupBtn');
+
+const folderBoxEl = document.getElementById('folderBox');
+const folderInputEl = document.getElementById('folderInput');
+const savePathBtn = document.getElementById('savePathBtn');
+const browseBtn = document.getElementById('browseBtn');
+const resetDefaultBtn = document.getElementById('resetDefaultBtn');
+
+const hostMissingBoxEl = document.getElementById('hostMissingBox');
+const installCmdInputEl = document.getElementById('installCmdInput');
+const copyCmdBtn = document.getElementById('copyCmdBtn');
+const retryBtn = document.getElementById('retryBtn');
+
 const lastActivityTextEl = document.getElementById('lastActivityText');
 const footerEl = document.querySelector('.footer');
 
-let pendingSetupMode = 'pick';
+let currentSavedPath = '';
+let currentDefaultPath = '';
 
 function setDotColor(dotEl, color) {
   dotEl.className = `dot ${color}`.trim();
 }
 
+function updateSaveVisibility() {
+  const edited = folderInputEl.value.trim();
+  const changed = edited !== currentSavedPath && edited.length > 0;
+  savePathBtn.classList.toggle('hidden', !changed);
+}
+
 function renderState(status) {
   const enabled = Boolean(status[STORAGE_KEYS.ENABLED]);
   const watcherStatus = status[STORAGE_KEYS.WATCHER_STATUS];
-  const folderName = status[STORAGE_KEYS.FOLDER_NAME] || 'Selected folder';
+  const watchPath = status[STORAGE_KEYS.WATCH_PATH] || '';
+  const defaultPath = status[STORAGE_KEYS.DEFAULT_PATH] || '';
+  const folderName = status[STORAGE_KEYS.FOLDER_NAME] || 'Downloads';
   const lastUpload = status[STORAGE_KEYS.LAST_UPLOAD];
   const lastError = status[STORAGE_KEYS.LAST_ERROR];
   const onGeminiTab = Boolean(status.onGeminiTab);
+  const extId = status.extensionId || DEFAULT_EXTENSION_ID;
+
+  currentSavedPath = watchPath || defaultPath;
+  currentDefaultPath = defaultPath;
 
   toggleEnabledEl.checked = enabled;
 
@@ -46,46 +68,35 @@ function renderState(status) {
     tabStatusTextEl.textContent = 'Not on Gemini — uploads paused';
   }
 
-  actionBoxEl.classList.add('hidden');
-  changeFolderBtn.classList.add('hidden');
+  hostMissingBoxEl.classList.add('hidden');
+  folderBoxEl.classList.remove('hidden');
 
   if (!enabled) {
     setDotColor(watcherDotEl, '');
-    watcherStatusTextEl.textContent =
-      watcherStatus === WATCHER_STATUS.NOT_CONFIGURED
-        ? 'No folder selected'
-        : `Paused (${folderName})`;
-    if (status[STORAGE_KEYS.FOLDER_NAME]) {
-      changeFolderBtn.classList.remove('hidden');
-    }
+    watcherStatusTextEl.textContent = `Paused (${folderName})`;
   } else if (watcherStatus === WATCHER_STATUS.WATCHING) {
     setDotColor(watcherDotEl, 'green');
     watcherStatusTextEl.textContent = `Watching: ${folderName}`;
-    changeFolderBtn.classList.remove('hidden');
-  } else if (watcherStatus === WATCHER_STATUS.NEEDS_PERMISSION) {
+  } else if (watcherStatus === WATCHER_STATUS.HOST_MISSING) {
     setDotColor(watcherDotEl, 'amber');
-    watcherStatusTextEl.textContent = `Reconnect needed (${folderName})`;
-    pendingSetupMode = 'reconnect';
-    actionHintEl.textContent =
-      'Chrome needs a quick click to restore read access to your watched folder.';
-    setupBtn.textContent = `Reconnect ${folderName}`;
-    actionBoxEl.classList.remove('hidden');
-  } else if (watcherStatus === WATCHER_STATUS.NOT_CONFIGURED) {
-    setDotColor(watcherDotEl, 'amber');
-    watcherStatusTextEl.textContent = 'Folder not selected yet';
-    pendingSetupMode = 'pick';
-    actionHintEl.textContent =
-      'Choose a folder once so new PNGs added there upload automatically.';
-    setupBtn.textContent = 'Select Watch Folder';
-    actionBoxEl.classList.remove('hidden');
+    watcherStatusTextEl.textContent = 'Local watcher not registered';
+    folderBoxEl.classList.add('hidden');
+    hostMissingBoxEl.classList.remove('hidden');
+    installCmdInputEl.value = `powershell -ExecutionPolicy Bypass -File .\\native-host\\install.ps1 -ExtensionId ${extId}`;
   } else {
     setDotColor(watcherDotEl, 'red');
     watcherStatusTextEl.textContent = 'Folder watcher error';
-    pendingSetupMode = 'pick';
-    actionHintEl.textContent = lastError || 'Could not watch the selected folder.';
-    setupBtn.textContent = 'Re-select Watch Folder';
-    actionBoxEl.classList.remove('hidden');
   }
+
+  if (document.activeElement !== folderInputEl) {
+    folderInputEl.value = currentSavedPath;
+  }
+  updateSaveVisibility();
+
+  const isCustomPath =
+    Boolean(watchPath) && Boolean(defaultPath) && watchPath.toLowerCase() !== defaultPath.toLowerCase();
+  resetDefaultBtn.classList.toggle('hidden', !isCustomPath);
+  browseBtn.disabled = !enabled || watcherStatus === WATCHER_STATUS.HOST_MISSING;
 
   footerEl.classList.remove('error');
   if (lastUpload?.status === 'success') {
@@ -94,7 +105,7 @@ function renderState(status) {
   } else if (lastUpload?.status === 'error') {
     footerEl.classList.add('error');
     lastActivityTextEl.textContent = `Failed (${lastUpload.fileName}): ${lastUpload.error}`;
-  } else if (lastError) {
+  } else if (lastError && watcherStatus !== WATCHER_STATUS.HOST_MISSING) {
     footerEl.classList.add('error');
     lastActivityTextEl.textContent = lastError;
   } else {
@@ -127,20 +138,67 @@ toggleEnabledEl.addEventListener('change', async () => {
   }
 });
 
-setupBtn.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({
-    type: MESSAGE_TYPES.OPEN_SETUP,
-    mode: pendingSetupMode
-  });
-  window.close();
+folderInputEl.addEventListener('input', updateSaveVisibility);
+
+folderInputEl.addEventListener('keydown', async (e) => {
+  if (e.key === 'Enter' && !savePathBtn.classList.contains('hidden')) {
+    savePathBtn.click();
+  }
 });
 
-changeFolderBtn.addEventListener('click', async () => {
+savePathBtn.addEventListener('click', async () => {
+  const nextPath = folderInputEl.value.trim();
+  if (!nextPath) return;
+  savePathBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({
+      type: MESSAGE_TYPES.SET_WATCH_PATH,
+      watchPath: nextPath
+    });
+    await refreshStatus();
+  } finally {
+    savePathBtn.disabled = false;
+  }
+});
+
+resetDefaultBtn.addEventListener('click', async () => {
   await chrome.runtime.sendMessage({
-    type: MESSAGE_TYPES.OPEN_SETUP,
-    mode: 'pick'
+    type: MESSAGE_TYPES.SET_WATCH_PATH,
+    watchPath: null
   });
-  window.close();
+  await refreshStatus();
+});
+
+browseBtn.addEventListener('click', async () => {
+  browseBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: MESSAGE_TYPES.BROWSE_FOLDER });
+    await refreshStatus();
+  } finally {
+    browseBtn.disabled = false;
+  }
+});
+
+copyCmdBtn.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(installCmdInputEl.value);
+    copyCmdBtn.textContent = 'Copied!';
+    setTimeout(() => {
+      copyCmdBtn.textContent = 'Copy';
+    }, 1500);
+  } catch {
+    installCmdInputEl.select();
+  }
+});
+
+retryBtn.addEventListener('click', async () => {
+  retryBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: MESSAGE_TYPES.RETRY_HOST });
+    await refreshStatus();
+  } finally {
+    retryBtn.disabled = false;
+  }
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {

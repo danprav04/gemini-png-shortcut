@@ -30,18 +30,43 @@
 
       <div class="status-row">
         <span class="dot" id="watcherDot"></span>
-        <span class="status-text" id="watcherStatusText">Checking folder watcher…</span>
-        <button type="button" id="changeFolderBtn" class="link-btn hidden">Change</button>
+        <span class="status-text" id="watcherStatusText">Connecting to watcher…</span>
       </div>
     </section>
 
-    <section id="actionBox" class="action-box hidden">
-      <p id="actionHint" class="action-hint"></p>
-      <button type="button" id="setupBtn" class="primary-btn">Select Watch Folder</button>
+    <section id="folderBox" class="folder-box">
+      <div class="folder-header">
+        <label for="folderInput" class="section-label">Watched folder</label>
+        <button type="button" id="resetDefaultBtn" class="link-btn hidden">Use Downloads</button>
+      </div>
+      <div class="folder-input-row">
+        <input
+          type="text"
+          id="folderInput"
+          class="text-input"
+          placeholder="C:\Users\...\Downloads"
+          spellcheck="false"
+        >
+        <button type="button" id="savePathBtn" class="secondary-btn hidden">Save</button>
+      </div>
+      <div class="folder-actions">
+        <button type="button" id="browseBtn" class="secondary-btn full-width">Browse Folder…</button>
+      </div>
+    </section>
+
+    <section id="hostMissingBox" class="action-box hidden">
+      <p id="hostHint" class="action-hint">
+        Register the local Node watcher once so Chrome can watch Downloads or any folder with no open tab:
+      </p>
+      <div class="cmd-row">
+        <input type="text" id="installCmdInput" class="cmd-input" readonly>
+        <button type="button" id="copyCmdBtn" class="secondary-btn">Copy</button>
+      </div>
+      <button type="button" id="retryBtn" class="primary-btn">Retry Connection</button>
     </section>
 
     <footer class="footer">
-      <span id="lastActivityText" class="muted">Waiting for new PNGs on gemini.google.com</span>
+      <span id="lastActivityText" class="muted">Waiting for new .png files on gemini.google.com</span>
     </footer>
   </main>
 

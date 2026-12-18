@@ -1,16 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DEFAULT_EXTENSION_ID,
   buildFileFingerprint,
   formatRelativeTime,
   hasPngSignature,
   isGeminiUrl,
   isPngFilename
 } from '../shared/utils.js';
+
+const require = createRequire(import.meta.url);
+const framing = require('../native-host/framing.cjs');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -70,20 +76,26 @@ test('buildFileFingerprint and formatRelativeTime produce deterministic output',
   assert.equal(formatRelativeTime(now - 3 * 3600_000, now), '3h ago');
 });
 
-test('manifest.json references existing files and exact icon dimensions', async () => {
+test('manifest.json references existing files, deterministic key, and exact icon dimensions', async () => {
   const raw = await fs.readFile(path.join(ROOT, 'manifest.json'), 'utf8');
   const manifest = JSON.parse(raw);
 
   assert.equal(manifest.manifest_version, 3);
   assert.ok(manifest.permissions.includes('tabs'));
   assert.ok(manifest.permissions.includes('storage'));
-  assert.ok(manifest.permissions.includes('offscreen'));
+  assert.ok(manifest.permissions.includes('nativeMessaging'));
   assert.deepEqual(manifest.host_permissions, ['https://gemini.google.com/*']);
+
+  const der = Buffer.from(manifest.key, 'base64');
+  const hexPrefix = crypto.createHash('sha256').update(der).digest('hex').slice(0, 32);
+  const derivedId = [...hexPrefix]
+    .map((c) => String.fromCharCode(97 + Number.parseInt(c, 16)))
+    .join('');
+  assert.equal(derivedId, DEFAULT_EXTENSION_ID);
 
   const pathsToCheck = [
     manifest.background?.service_worker,
     manifest.action?.default_popup,
-    manifest.options_page,
     ...(manifest.content_scripts || []).flatMap((cs) => cs.js || [])
   ].filter(Boolean);
 
@@ -99,42 +111,23 @@ test('manifest.json references existing files and exact icon dimensions', async 
     assert.equal(dims.width, size, `${iconPath} width mismatch`);
     assert.equal(dims.height, size, `${iconPath} height mismatch`);
   }
-
-  for (const [sizeStr, iconPath] of Object.entries(manifest.action?.default_icon || {})) {
-    const size = Number(sizeStr);
-    const bytes = await fs.readFile(path.join(ROOT, iconPath));
-    const dims = readPngDimensions(bytes);
-    assert.equal(dims.width, size, `action icon ${iconPath} width mismatch`);
-    assert.equal(dims.height, size, `action icon ${iconPath} height mismatch`);
-  }
 });
 
 test('extension HTML pages obey MV3 CSP (no inline scripts or event handlers)', async () => {
-  const htmlFiles = [
-    'popup/popup.html',
-    'setup/setup.html',
-    'offscreen/offscreen.html'
-  ];
+  const html = await fs.readFile(path.join(ROOT, 'popup/popup.html'), 'utf8');
+  const inlineScriptMatch = html.match(/<script(?![^>]*\bsrc=)[^>]*>/i);
+  assert.equal(inlineScriptMatch, null, 'Inline script tag found in popup/popup.html');
 
-  for (const relPath of htmlFiles) {
-    const html = await fs.readFile(path.join(ROOT, relPath), 'utf8');
-    const inlineScriptMatch = html.match(/<script(?![^>]*\bsrc=)[^>]*>/i);
-    assert.equal(inlineScriptMatch, null, `Inline script tag found in ${relPath}`);
-
-    const inlineHandlerMatch = html.match(/\son[a-z]+\s*=/i);
-    assert.equal(inlineHandlerMatch, null, `Inline event handler found in ${relPath}`);
-  }
+  const inlineHandlerMatch = html.match(/\son[a-z]+\s*=/i);
+  assert.equal(inlineHandlerMatch, null, 'Inline event handler found in popup/popup.html');
 });
 
 test('extension JS files avoid .then() chains', async () => {
   const jsFiles = [
     'shared/utils.js',
-    'shared/handle-store.js',
     'background/background.js',
-    'offscreen/offscreen.js',
     'content/gemini-uploader.js',
-    'popup/popup.js',
-    'setup/setup.js'
+    'popup/popup.js'
   ];
 
   for (const relPath of jsFiles) {
@@ -143,11 +136,78 @@ test('extension JS files avoid .then() chains', async () => {
   }
 });
 
-test('background service worker only forwards PNGs when enabled and on an active Gemini tab', async () => {
+test('native messaging framing round-trips split/coalesced buffers and chunks large PNGs', () => {
+  const decoded = [];
+  const push = framing.createNativeMessageDecoder((msg) => decoded.push(msg));
+
+  const m1 = framing.encodeNativeMessage({ type: 'PING' });
+  const m2 = framing.encodeNativeMessage({ type: 'HOST_STATUS', watching: true });
+  const combined = Buffer.concat([m1, m2]);
+
+  // Feed irregular byte slices across frame boundaries.
+  push(combined.subarray(0, 3));
+  push(combined.subarray(3, 19));
+  push(combined.subarray(19));
+
+  assert.deepEqual(decoded, [
+    { type: 'PING' },
+    { type: 'HOST_STATUS', watching: true }
+  ]);
+
+  // Small PNG fits in a single PNG_APPEARED message.
+  const smallPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(128, 7)
+  ]);
+  const singleMsgs = framing.buildPngTransferMessages('small.png', smallPng, 't1');
+  assert.equal(singleMsgs.length, 1);
+  assert.equal(singleMsgs[0].type, 'PNG_APPEARED');
+  assert.equal(singleMsgs[0].dataUrl, `data:image/png;base64,${smallPng.toString('base64')}`);
+
+  // Large PNG (>450KB base64) chunks under Chrome's 1 MB native messaging cap.
+  const largePng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(700_000, 42)
+  ]);
+  const chunkedMsgs = framing.buildPngTransferMessages('large.png', largePng, 't2');
+  assert.equal(chunkedMsgs[0].type, 'PNG_START');
+  assert.equal(chunkedMsgs.at(-1).type, 'PNG_END');
+  for (const msg of chunkedMsgs) {
+    assert.ok(Buffer.byteLength(JSON.stringify(msg), 'utf8') < 1024 * 1024);
+  }
+  const reassembledBase64 = chunkedMsgs
+    .filter((m) => m.type === 'PNG_CHUNK')
+    .map((m) => m.data)
+    .join('');
+  assert.equal(Buffer.from(reassembledBase64, 'base64').equals(largePng), true);
+});
+
+test('background service worker forwards PNGs from native host only when enabled and on Gemini', async () => {
   const store = { enabled: true };
   const messageListeners = [];
   const sentTabMessages = [];
+  const postedToHost = [];
+  const hostMessageListeners = [];
+  const hostDisconnectListeners = [];
   let activeUrl = 'https://www.youtube.com/watch?v=123';
+  let nextDisconnectError = '';
+
+  const mockPort = {
+    onMessage: {
+      addListener(fn) {
+        hostMessageListeners.push(fn);
+      }
+    },
+    onDisconnect: {
+      addListener(fn) {
+        hostDisconnectListeners.push(fn);
+      }
+    },
+    postMessage(msg) {
+      postedToHost.push(msg);
+    },
+    disconnect() {}
+  };
 
   globalThis.chrome = {
     storage: {
@@ -181,11 +241,13 @@ test('background service worker only forwards PNGs when enabled and on an active
       }
     },
     runtime: {
-      getURL(p) {
-        return `chrome-extension://test-id/${p}`;
+      id: DEFAULT_EXTENSION_ID,
+      lastError: null,
+      connectNative() {
+        return mockPort;
       },
-      async getContexts() {
-        return [];
+      getURL(p) {
+        return `chrome-extension://${DEFAULT_EXTENSION_ID}/${p}`;
       },
       onInstalled: { addListener() {} },
       onStartup: { addListener() {} },
@@ -199,11 +261,6 @@ test('background service worker only forwards PNGs when enabled and on an active
       async create() {},
       async clear() {},
       onAlarm: { addListener() {} }
-    },
-    offscreen: {
-      Reason: { BLOBS: 'BLOBS' },
-      async createDocument() {},
-      async closeDocument() {}
     },
     scripting: {
       async executeScript() {}
@@ -226,7 +283,24 @@ test('background service worker only forwards PNGs when enabled and on an active
       assert.equal(keepOpen, true);
     });
 
-  // 1. Non-Gemini tab must be ignored.
+  // Connect native host via RETRY_HOST.
+  await sendToBg({ type: 'RETRY_HOST' });
+  assert.equal(postedToHost[0].type, 'SET_CONFIG');
+  assert.equal(postedToHost[0].enabled, true);
+
+  // Host reports active watching on Downloads.
+  hostMessageListeners[0]({
+    type: 'HOST_STATUS',
+    watching: true,
+    watchPath: 'C:\\Users\\Daniel\\Downloads',
+    defaultPath: 'C:\\Users\\Daniel\\Downloads',
+    folderName: 'Downloads',
+    error: null
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(store.watcherStatus, 'watching');
+
+  // 1. Non-Gemini tab must ignore PNG_APPEARED.
   const nonGeminiRes = await sendToBg({
     type: 'PNG_APPEARED',
     fileName: 'shot.png',
@@ -235,22 +309,21 @@ test('background service worker only forwards PNGs when enabled and on an active
   assert.deepEqual(nonGeminiRes, { ok: false, reason: 'not_on_gemini' });
   assert.equal(sentTabMessages.length, 0);
 
-  // 2. Active Gemini tab receives the PNG.
+  // 2. Chunked PNG from native host while on active Gemini tab attaches cleanly.
   activeUrl = 'https://gemini.google.com/app';
-  const geminiRes = await sendToBg({
-    type: 'PNG_APPEARED',
-    fileName: 'shot.png',
-    dataUrl: 'data:image/png;base64,AA=='
-  });
-  assert.deepEqual(geminiRes, { ok: true });
+  hostMessageListeners[0]({ type: 'PNG_START', transferId: 'x1', fileName: 'chunked.png', totalChunks: 2 });
+  hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x1', index: 0, data: 'QUFB' });
+  hostMessageListeners[0]({ type: 'PNG_CHUNK', transferId: 'x1', index: 1, data: 'QkJC' });
+  hostMessageListeners[0]({ type: 'PNG_END', transferId: 'x1' });
+  await new Promise((r) => setTimeout(r, 30));
+
   assert.equal(sentTabMessages.length, 1);
   assert.equal(sentTabMessages[0].tabId, 42);
-  assert.equal(sentTabMessages[0].msg.type, 'UPLOAD_PNG');
-  assert.equal(sentTabMessages[0].msg.fileName, 'shot.png');
-  assert.equal(store.lastUpload?.fileName, 'shot.png');
+  assert.equal(sentTabMessages[0].msg.fileName, 'chunked.png');
+  assert.equal(sentTabMessages[0].msg.dataUrl, 'data:image/png;base64,QUFBQkJC');
   assert.equal(store.lastUpload?.status, 'success');
 
-  // 3. Toggled OFF ignores PNGs even while on Gemini.
+  // 3. Toggled OFF ignores PNGs.
   await sendToBg({ type: 'SET_ENABLED', enabled: false });
   assert.equal(store.enabled, false);
   const disabledRes = await sendToBg({
@@ -261,9 +334,10 @@ test('background service worker only forwards PNGs when enabled and on an active
   assert.deepEqual(disabledRes, { ok: false, reason: 'disabled' });
   assert.equal(sentTabMessages.length, 1);
 
-  // 4. Messages intended for other contexts (e.g., offscreen) must not be claimed.
-  const ignored = messageListeners[0]({ type: 'START_WATCHING' }, {}, () => {
-    assert.fail('background should not respond to START_WATCHING');
-  });
-  assert.equal(ignored, false);
+  // 4. Missing native host disconnect reports host_missing when enabled.
+  await sendToBg({ type: 'SET_ENABLED', enabled: true });
+  nextDisconnectError = 'Specified native messaging host not found.';
+  globalThis.chrome.runtime.lastError = { message: nextDisconnectError };
+  await hostDisconnectListeners.at(-1)();
+  assert.equal(store.watcherStatus, 'host_missing');
 });

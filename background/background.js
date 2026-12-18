@@ -1,36 +1,36 @@
 import {
+  DEFAULT_EXTENSION_ID,
   MESSAGE_TYPES,
+  NATIVE_HOST_NAME,
   STORAGE_KEYS,
   WATCHER_STATUS,
   isGeminiUrl
 } from '../shared/utils.js';
-import {
-  getWatchedDirHandle,
-  queryHandlePermission
-} from '../shared/handle-store.js';
 
-const OFFSCREEN_PATH = 'offscreen/offscreen.html';
-const ENSURE_WATCHER_ALARM = 'ensure-watcher';
+const ENSURE_HOST_ALARM = 'ensure-native-host';
 
-// In-flight mutex only for preventing concurrent createDocument() races within one SW turn.
-let creatingOffscreenPromise = null;
+// Active Native Messaging port & chunk reassembly buffer while SW stays alive on the open port.
+let nativePort = null;
+const pendingTransfers = new Map();
+let pendingFolderPickResolve = null;
 
 /**
  * Read current extension state from chrome.storage.local with defaults.
  */
 async function getStoredState() {
-  const result = await chrome.storage.local.get({
+  return chrome.storage.local.get({
     [STORAGE_KEYS.ENABLED]: true,
-    [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.NOT_CONFIGURED,
+    [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.OFF,
+    [STORAGE_KEYS.WATCH_PATH]: null,
+    [STORAGE_KEYS.DEFAULT_PATH]: null,
     [STORAGE_KEYS.FOLDER_NAME]: null,
     [STORAGE_KEYS.LAST_UPLOAD]: null,
     [STORAGE_KEYS.LAST_ERROR]: null
   });
-  return result;
 }
 
 /**
- * Get the active tab of the most recently focused normal Chrome window if it is on Gemini.
+ * Get the active tab of the most recently focused normal/app Chrome window if it is on Gemini.
  * @returns {Promise<chrome.tabs.Tab | null>}
  */
 async function getActiveGeminiTab() {
@@ -53,63 +53,7 @@ async function getActiveGeminiTab() {
 }
 
 /**
- * Check whether an offscreen document is currently open.
- * @returns {Promise<boolean>}
- */
-async function hasOffscreenDocument() {
-  const contexts = await chrome.runtime.getContexts({
-    contextTypes: ['OFFSCREEN_DOCUMENT'],
-    documentUrls: [chrome.runtime.getURL(OFFSCREEN_PATH)]
-  });
-  return contexts.length > 0;
-}
-
-/**
- * Ensure the offscreen watcher document is open. Uses an in-flight promise lock to prevent duplicates.
- */
-async function ensureOffscreenDocument() {
-  if (await hasOffscreenDocument()) {
-    return;
-  }
-  if (creatingOffscreenPromise) {
-    await creatingOffscreenPromise;
-    return;
-  }
-  creatingOffscreenPromise = chrome.offscreen.createDocument({
-    url: OFFSCREEN_PATH,
-    reasons: [chrome.offscreen.Reason.BLOBS],
-    justification: 'Observe the user-selected folder with FileSystemObserver and read new PNG files.'
-  });
-  try {
-    await creatingOffscreenPromise;
-  } finally {
-    creatingOffscreenPromise = null;
-  }
-}
-
-/**
- * Close the offscreen document if it is currently running.
- */
-async function closeOffscreenDocument() {
-  if (creatingOffscreenPromise) {
-    try {
-      await creatingOffscreenPromise;
-    } catch {
-      // Ignore creation failure when shutting down
-    }
-  }
-  if (!(await hasOffscreenDocument())) {
-    return;
-  }
-  try {
-    await chrome.offscreen.closeDocument();
-  } catch (err) {
-    console.warn('[GeminiPNG] Failed to close offscreen document:', err);
-  }
-}
-
-/**
- * Update the toolbar icon badge based on toggle, watcher health, and active Gemini tab.
+ * Update the toolbar icon badge based on toggle, native host health, and active Gemini tab.
  */
 async function updateBadge() {
   const state = await getStoredState();
@@ -122,8 +66,7 @@ async function updateBadge() {
   }
 
   if (
-    watcherStatus === WATCHER_STATUS.NOT_CONFIGURED ||
-    watcherStatus === WATCHER_STATUS.NEEDS_PERMISSION ||
+    watcherStatus === WATCHER_STATUS.HOST_MISSING ||
     watcherStatus === WATCHER_STATUS.ERROR
   ) {
     await chrome.action.setBadgeText({ text: '!' });
@@ -139,7 +82,7 @@ async function updateBadge() {
 }
 
 /**
- * Briefly flash a checkmark badge when a PNG attaches to Gemini.
+ * Briefly flash a success badge when a PNG attaches to Gemini.
  */
 async function flashUploadBadge() {
   await chrome.action.setBadgeText({ text: 'OK' });
@@ -148,87 +91,13 @@ async function flashUploadBadge() {
     try {
       await updateBadge();
     } catch {
-      // Ignore badge update errors if worker is shutting down
+      // Ignore if worker is closing
     }
   }, 2000);
 }
 
 /**
- * Synchronize the offscreen watcher, alarm, and storage status with current user settings and permissions.
- */
-async function syncWatcherLifecycle() {
-  const state = await getStoredState();
-  const enabled = Boolean(state[STORAGE_KEYS.ENABLED]);
-
-  if (!enabled) {
-    await chrome.alarms.clear(ENSURE_WATCHER_ALARM);
-    await closeOffscreenDocument();
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.OFF,
-      [STORAGE_KEYS.LAST_ERROR]: null
-    });
-    await updateBadge();
-    return;
-  }
-
-  await chrome.alarms.create(ENSURE_WATCHER_ALARM, { periodInMinutes: 0.5 });
-
-  let dirHandle = null;
-  try {
-    dirHandle = await getWatchedDirHandle();
-  } catch (err) {
-    console.error('[GeminiPNG] Failed reading handle from IndexedDB:', err);
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.ERROR,
-      [STORAGE_KEYS.LAST_ERROR]: 'Failed to read saved folder handle.'
-    });
-    await updateBadge();
-    return;
-  }
-
-  if (!dirHandle) {
-    await closeOffscreenDocument();
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.NOT_CONFIGURED,
-      [STORAGE_KEYS.FOLDER_NAME]: null,
-      [STORAGE_KEYS.LAST_ERROR]: null
-    });
-    await updateBadge();
-    return;
-  }
-
-  const permission = await queryHandlePermission(dirHandle, 'read');
-  if (permission !== 'granted') {
-    await closeOffscreenDocument();
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.NEEDS_PERMISSION,
-      [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Selected folder',
-      [STORAGE_KEYS.LAST_ERROR]: null
-    });
-    await updateBadge();
-    return;
-  }
-
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.FOLDER_NAME]: dirHandle.name || 'Selected folder'
-  });
-
-  const alreadyOpen = await hasOffscreenDocument();
-  await ensureOffscreenDocument();
-
-  if (alreadyOpen) {
-    try {
-      await chrome.runtime.sendMessage({ type: MESSAGE_TYPES.START_WATCHING });
-    } catch {
-      // Offscreen document may still be initializing; it starts watching on load too.
-    }
-  }
-
-  await updateBadge();
-}
-
-/**
- * Inject the content script into a Gemini tab if it isn't loaded yet (e.g., tabs open before install).
+ * Inject the content script into a Gemini tab if not loaded yet (e.g., tabs open before install).
  * @param {number} tabId
  */
 async function ensureContentScript(tabId) {
@@ -262,7 +131,6 @@ async function handlePngAppeared(payload) {
   try {
     response = await chrome.tabs.sendMessage(geminiTab.id, uploadMessage);
   } catch {
-    // Content script was likely missing on an already-open tab; inject and retry once.
     try {
       await ensureContentScript(geminiTab.id);
       response = await chrome.tabs.sendMessage(geminiTab.id, uploadMessage);
@@ -308,24 +176,216 @@ async function handlePngAppeared(payload) {
   return { ok: false, error: errorMsg };
 }
 
-/**
- * Open or focus the folder setup / permission restoration page.
- */
-async function openSetupPage(mode = 'pick') {
-  const setupUrl = chrome.runtime.getURL(`setup/setup.html?mode=${encodeURIComponent(mode)}`);
-  const existingTabs = await chrome.tabs.query({
-    url: chrome.runtime.getURL('setup/setup.html*')
+function handleHostMessage(message) {
+  (async () => {
+    try {
+      switch (message?.type) {
+        case 'HOST_STATUS': {
+          const nextStatus = message.watching
+            ? WATCHER_STATUS.WATCHING
+            : message.error
+              ? WATCHER_STATUS.ERROR
+              : WATCHER_STATUS.OFF;
+
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.WATCHER_STATUS]: nextStatus,
+            [STORAGE_KEYS.WATCH_PATH]: message.watchPath || null,
+            [STORAGE_KEYS.DEFAULT_PATH]: message.defaultPath || null,
+            [STORAGE_KEYS.FOLDER_NAME]: message.folderName || null,
+            [STORAGE_KEYS.LAST_ERROR]: message.error || null
+          });
+          await updateBadge();
+          break;
+        }
+
+        case 'FOLDER_PICKED': {
+          const resolvePick = pendingFolderPickResolve;
+          pendingFolderPickResolve = null;
+
+          if (!message.cancelled && message.watchPath) {
+            await chrome.storage.local.set({
+              [STORAGE_KEYS.WATCH_PATH]: message.watchPath,
+              [STORAGE_KEYS.LAST_ERROR]: null
+            });
+            await syncHostConfig();
+          }
+          if (resolvePick) {
+            resolvePick({
+              ok: !message.cancelled && Boolean(message.watchPath),
+              cancelled: Boolean(message.cancelled),
+              watchPath: message.watchPath || null,
+              error: message.error || null
+            });
+          }
+          break;
+        }
+
+        case 'PNG_APPEARED': {
+          await handlePngAppeared(message);
+          break;
+        }
+
+        case 'PNG_START': {
+          pendingTransfers.set(message.transferId, {
+            fileName: message.fileName,
+            totalChunks: message.totalChunks,
+            chunks: new Array(message.totalChunks),
+            received: 0
+          });
+          break;
+        }
+
+        case 'PNG_CHUNK': {
+          const transfer = pendingTransfers.get(message.transferId);
+          if (transfer && typeof message.index === 'number') {
+            if (transfer.chunks[message.index] === undefined) {
+              transfer.received++;
+            }
+            transfer.chunks[message.index] = message.data;
+          }
+          break;
+        }
+
+        case 'PNG_END': {
+          const transfer = pendingTransfers.get(message.transferId);
+          pendingTransfers.delete(message.transferId);
+          if (transfer && transfer.received === transfer.totalChunks) {
+            const fullBase64 = transfer.chunks.join('');
+            await handlePngAppeared({
+              fileName: transfer.fileName,
+              dataUrl: `data:image/png;base64,${fullBase64}`
+            });
+          }
+          break;
+        }
+      }
+    } catch (err) {
+      console.error('[GeminiPNG] Native host message handling error:', err);
+    }
+  })();
+}
+
+function disconnectNativeHost() {
+  pendingTransfers.clear();
+  if (pendingFolderPickResolve) {
+    const resolvePick = pendingFolderPickResolve;
+    pendingFolderPickResolve = null;
+    resolvePick({ ok: false, error: 'Native host disconnected' });
+  }
+  if (nativePort) {
+    const portToClose = nativePort;
+    nativePort = null;
+    try {
+      portToClose.disconnect();
+    } catch {
+      // Ignore already-closed port
+    }
+  }
+}
+
+function ensureNativePortConnected() {
+  if (nativePort) {
+    return nativePort;
+  }
+
+  const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
+  nativePort = port;
+
+  port.onMessage.addListener(handleHostMessage);
+  port.onDisconnect.addListener(async () => {
+    const disconnectError = chrome.runtime.lastError?.message || '';
+    const wasActivePort = nativePort === port;
+    if (wasActivePort) {
+      nativePort = null;
+    }
+    pendingTransfers.clear();
+
+    if (pendingFolderPickResolve) {
+      const resolvePick = pendingFolderPickResolve;
+      pendingFolderPickResolve = null;
+      resolvePick({ ok: false, error: disconnectError || 'Native host disconnected' });
+    }
+
+    if (!wasActivePort) {
+      return;
+    }
+
+    const state = await getStoredState();
+    if (!state[STORAGE_KEYS.ENABLED]) {
+      await updateBadge();
+      return;
+    }
+
+    const isMissingHost =
+      /not found|forbidden|specified native messaging host/i.test(disconnectError);
+
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.WATCHER_STATUS]: isMissingHost
+        ? WATCHER_STATUS.HOST_MISSING
+        : WATCHER_STATUS.ERROR,
+      [STORAGE_KEYS.LAST_ERROR]:
+        disconnectError || 'Local watcher process disconnected.'
+    });
+    await updateBadge();
   });
 
-  if (existingTabs.length > 0 && typeof existingTabs[0].id === 'number') {
-    await chrome.tabs.update(existingTabs[0].id, { active: true, url: setupUrl });
-    if (typeof existingTabs[0].windowId === 'number') {
-      await chrome.windows.update(existingTabs[0].windowId, { focused: true });
-    }
+  return port;
+}
+
+/**
+ * Synchronize the native host watcher lifecycle with the stored toggle and folder path.
+ */
+async function syncHostConfig() {
+  const state = await getStoredState();
+  const enabled = Boolean(state[STORAGE_KEYS.ENABLED]);
+
+  if (!enabled) {
+    await chrome.alarms.clear(ENSURE_HOST_ALARM);
+    disconnectNativeHost();
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.OFF,
+      [STORAGE_KEYS.LAST_ERROR]: null
+    });
+    await updateBadge();
     return;
   }
 
-  await chrome.tabs.create({ url: setupUrl, active: true });
+  await chrome.alarms.create(ENSURE_HOST_ALARM, { periodInMinutes: 0.5 });
+
+  try {
+    const port = ensureNativePortConnected();
+    port.postMessage({
+      type: 'SET_CONFIG',
+      enabled: true,
+      watchPath: state[STORAGE_KEYS.WATCH_PATH] || null
+    });
+  } catch (err) {
+    disconnectNativeHost();
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.WATCHER_STATUS]: WATCHER_STATUS.HOST_MISSING,
+      [STORAGE_KEYS.LAST_ERROR]: err?.message || 'Unable to connect to local watcher host.'
+    });
+  }
+
+  await updateBadge();
+}
+
+async function requestFolderPick() {
+  const state = await getStoredState();
+  const port = ensureNativePortConnected();
+
+  return new Promise((resolve) => {
+    pendingFolderPickResolve = resolve;
+    try {
+      port.postMessage({
+        type: 'PICK_FOLDER',
+        initialPath: state[STORAGE_KEYS.WATCH_PATH] || state[STORAGE_KEYS.DEFAULT_PATH] || null
+      });
+    } catch (err) {
+      pendingFolderPickResolve = null;
+      resolve({ ok: false, error: err?.message || 'Failed to launch folder picker' });
+    }
+  });
 }
 
 // --- Top-level synchronous listener registrations (MV3 best practice) ---
@@ -336,7 +396,6 @@ chrome.runtime.onInstalled.addListener(async () => {
     await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: true });
   }
 
-  // Inject into any already-open Gemini tabs so the extension works immediately without reload.
   try {
     const geminiTabs = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
     for (const tab of geminiTabs) {
@@ -344,7 +403,7 @@ chrome.runtime.onInstalled.addListener(async () => {
         try {
           await ensureContentScript(tab.id);
         } catch {
-          // Tab may still be loading or restricted
+          // Tab may still be loading
         }
       }
     }
@@ -352,16 +411,25 @@ chrome.runtime.onInstalled.addListener(async () => {
     console.warn('[GeminiPNG] Could not pre-inject existing Gemini tabs:', err);
   }
 
-  await syncWatcherLifecycle();
+  await syncHostConfig();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  await syncWatcherLifecycle();
+  await syncHostConfig();
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === ENSURE_WATCHER_ALARM) {
-    await syncWatcherLifecycle();
+  if (alarm.name === ENSURE_HOST_ALARM) {
+    const state = await getStoredState();
+    if (
+      state[STORAGE_KEYS.ENABLED] &&
+      !nativePort &&
+      state[STORAGE_KEYS.WATCHER_STATUS] !== WATCHER_STATUS.HOST_MISSING
+    ) {
+      await syncHostConfig();
+    } else {
+      await updateBadge();
+    }
   }
 });
 
@@ -382,90 +450,81 @@ chrome.windows.onFocusChanged.addListener(async () => {
 const BACKGROUND_MESSAGE_TYPES = new Set([
   MESSAGE_TYPES.GET_STATUS,
   MESSAGE_TYPES.SET_ENABLED,
-  MESSAGE_TYPES.OPEN_SETUP,
-  MESSAGE_TYPES.FOLDER_CONNECTED,
-  MESSAGE_TYPES.WATCHER_STATUS_UPDATE,
+  MESSAGE_TYPES.SET_WATCH_PATH,
+  MESSAGE_TYPES.BROWSE_FOLDER,
+  MESSAGE_TYPES.RETRY_HOST,
   MESSAGE_TYPES.PNG_APPEARED
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Ignore messages targeted at other extension contexts (e.g. offscreen or popup).
   if (!BACKGROUND_MESSAGE_TYPES.has(message?.type)) {
     return false;
   }
 
   (async () => {
-    switch (message.type) {
-      case MESSAGE_TYPES.GET_STATUS: {
-        const state = await getStoredState();
-        const geminiTab = await getActiveGeminiTab();
-        sendResponse({
-          ...state,
-          onGeminiTab: Boolean(geminiTab),
-          activeGeminiUrl: geminiTab?.url || null
-        });
-        break;
-      }
-
-      case MESSAGE_TYPES.SET_ENABLED: {
-        const nextEnabled = Boolean(message.enabled);
-        await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: nextEnabled });
-        await syncWatcherLifecycle();
-        const state = await getStoredState();
-        sendResponse({ ok: true, ...state });
-        break;
-      }
-
-      case MESSAGE_TYPES.OPEN_SETUP: {
-        await openSetupPage(message.mode || 'pick');
-        sendResponse({ ok: true });
-        break;
-      }
-
-      case MESSAGE_TYPES.FOLDER_CONNECTED: {
-        await chrome.storage.local.set({
-          [STORAGE_KEYS.FOLDER_NAME]: message.folderName ?? null,
-          [STORAGE_KEYS.LAST_ERROR]: null
-        });
-        // If watcher is already open, re-baseline with the newly selected directory handle.
-        if (await hasOffscreenDocument()) {
-          try {
-            await chrome.runtime.sendMessage({ type: MESSAGE_TYPES.REBASE_BASELINE });
-          } catch {
-            // Will re-initialize in syncWatcherLifecycle
-          }
+    try {
+      switch (message.type) {
+        case MESSAGE_TYPES.GET_STATUS: {
+          const state = await getStoredState();
+          const geminiTab = await getActiveGeminiTab();
+          sendResponse({
+            ...state,
+            extensionId: chrome.runtime?.id || DEFAULT_EXTENSION_ID,
+            onGeminiTab: Boolean(geminiTab),
+            activeGeminiUrl: geminiTab?.url || null
+          });
+          break;
         }
-        await syncWatcherLifecycle();
-        sendResponse({ ok: true });
-        break;
-      }
 
-      case MESSAGE_TYPES.WATCHER_STATUS_UPDATE: {
-        const updates = {
-          [STORAGE_KEYS.WATCHER_STATUS]: message.status || WATCHER_STATUS.ERROR
-        };
-        if ('folderName' in message) {
-          updates[STORAGE_KEYS.FOLDER_NAME] = message.folderName;
+        case MESSAGE_TYPES.SET_ENABLED: {
+          const nextEnabled = Boolean(message.enabled);
+          await chrome.storage.local.set({ [STORAGE_KEYS.ENABLED]: nextEnabled });
+          await syncHostConfig();
+          const state = await getStoredState();
+          sendResponse({ ok: true, ...state });
+          break;
         }
-        if ('error' in message) {
-          updates[STORAGE_KEYS.LAST_ERROR] = message.error;
-        }
-        await chrome.storage.local.set(updates);
-        await updateBadge();
-        sendResponse({ ok: true });
-        break;
-      }
 
-      case MESSAGE_TYPES.PNG_APPEARED: {
-        const result = await handlePngAppeared(message);
-        sendResponse(result);
-        break;
+        case MESSAGE_TYPES.SET_WATCH_PATH: {
+          const cleanPath =
+            typeof message.watchPath === 'string' && message.watchPath.trim()
+              ? message.watchPath.trim()
+              : null;
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.WATCH_PATH]: cleanPath,
+            [STORAGE_KEYS.LAST_ERROR]: null
+          });
+          await syncHostConfig();
+          const state = await getStoredState();
+          sendResponse({ ok: true, ...state });
+          break;
+        }
+
+        case MESSAGE_TYPES.BROWSE_FOLDER: {
+          const res = await requestFolderPick();
+          sendResponse(res);
+          break;
+        }
+
+        case MESSAGE_TYPES.RETRY_HOST: {
+          disconnectNativeHost();
+          await syncHostConfig();
+          const state = await getStoredState();
+          sendResponse({ ok: true, ...state });
+          break;
+        }
+
+        case MESSAGE_TYPES.PNG_APPEARED: {
+          const result = await handlePngAppeared(message);
+          sendResponse(result);
+          break;
+        }
       }
+    } catch (err) {
+      console.error('[GeminiPNG] Message handler error:', err);
+      sendResponse({ ok: false, error: err?.message || 'Internal error' });
     }
-  })().catch((err) => {
-    console.error('[GeminiPNG] Message handler error:', err);
-    sendResponse({ ok: false, error: err?.message || 'Internal error' });
-  });
+  })();
 
   return true;
 });

@@ -11,6 +11,10 @@ desktop.ini
 *.pem
 *.zip
 
+# Generated per-machine Native Messaging artifacts
+native-host/com.danprav.gemini_png_shortcut.json
+native-host/gemini-png-host.cmd
+
 # Node / Test artifacts
 node_modules/
 coverage/

@@ -1,16 +1,21 @@
 # Gemini PNG Shortcut
 
-A lightweight Chrome extension (Manifest V3) that watches a folder you choose for newly added `.png` files and automatically attaches them to your active **Gemini** (`gemini.google.com`) chat composer.
+A lightweight Chrome extension (Manifest V3) that watches your `Downloads` folder (or any custom folder you choose) and automatically attaches newly added `.png` files into your active **Gemini** (`gemini.google.com`) chat composer — with no open setup tab required.
 
 ## Features
 
-- **Real-time folder watching**: Uses Chrome's File System Access API (`FileSystemObserver` with automatic fallback polling) to detect new PNGs from screenshots, external apps, or browser downloads.
+- **Watches `Downloads` or any folder**: Uses a lightweight local Node.js Native Messaging watcher (`fs.watch`) so Chrome can monitor `Downloads`, `Quick Share`, or any folder directly without Chrome's File System Access folder blocklist or keeping any setup tab open.
 - **Active Gemini tab guard**: Only uploads when the extension toggle is **ON** and the active tab in your focused browser window is `https://gemini.google.com/*`.
-- **Safe baseline**: Existing PNGs already in your watched folder are ignored when connecting or starting up — only newly appearing PNGs are attached.
+- **Safe baseline**: Existing `.png` files already in the watched folder are ignored on startup — only newly appearing or updated PNGs are attached.
 - **Non-intrusive attachment**: Attaches the PNG directly into the active Gemini prompt box (ready for you to type and send) and displays a subtle status toast.
-- **Simple toggle**: Quickly enable/disable from the toolbar popup or see live status at a glance on the extension badge.
+- **Popup controls**: Toggle ON/OFF, edit or browse the watched folder path, and see live connection and last-upload status.
 
-## Installation (Unpacked Extension)
+## Requirements
+
+- Google Chrome (Windows)
+- Node.js installed on PATH (`node`)
+
+## Installation
 
 1. Clone this repository:
    ```bash
@@ -19,15 +24,23 @@ A lightweight Chrome extension (Manifest V3) that watches a folder you choose fo
 2. Open Chrome and navigate to `chrome://extensions`.
 3. Enable **Developer mode** (top-right toggle).
 4. Click **Load unpacked** and select the `gemini-png-shortcut` folder.
+5. Register the local Native Messaging watcher (one-time per machine):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\native-host\install.ps1
+   ```
+   *(If your Chrome assigned a different Extension ID, copy the pre-filled command directly from the extension popup or pass `-ExtensionId <your-id>`.)*
 
-## Setup & Usage
+## Usage
 
-1. Click the **Gemini PNG Shortcut** icon in Chrome's toolbar.
-2. Click **Select Watch Folder** and choose any custom folder or subfolder (for example `Downloads\gemini-png` — Chrome restricts selecting root `Downloads`, `Desktop`, or `Documents` folders directly).
-3. Open [gemini.google.com](https://gemini.google.com) and make sure the extension toggle is **ON**.
-4. Save or drop a `.png` file into your watched folder — it will automatically appear in your active Gemini chat composer.
+1. Open [gemini.google.com](https://gemini.google.com) and make sure the extension toggle is **ON** (green `ON` badge).
+2. By default it watches your `Downloads` folder. Click the toolbar icon anytime to change the folder path or click **Browse Folder…**.
+3. Save, screenshot, or drop a `.png` file into the watched folder — it will automatically attach into your active Gemini prompt box.
 
-> **Note:** After restarting Chrome, Chrome may pause folder access until you click **Reconnect** in the popup to confirm read permission.
+## Uninstall Native Host
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\native-host\uninstall.ps1
+```
 
 ## Development & Tests
 
