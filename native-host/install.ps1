@@ -20,6 +20,10 @@ $manifestPath = Join-Path $hostDir "$hostName.json"
 $origins = [System.Collections.Generic.List[string]]::new()
 $defaultOrigin = "chrome-extension://bonlplbekbobooghaeoebnakcepjnoga/"
 $origins.Add($defaultOrigin)
+$signedOrigin = "chrome-extension://jfbhlbkjelfgfghadcglihcknpjahejd/"
+if (-not $origins.Contains($signedOrigin)) {
+  $origins.Add($signedOrigin)
+}
 $requestedOrigin = "chrome-extension://$ExtensionId/"
 if (-not $origins.Contains($requestedOrigin)) {
   $origins.Add($requestedOrigin)
