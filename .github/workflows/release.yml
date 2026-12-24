@@ -21,8 +21,6 @@ concurrency:
 jobs:
   pack-and-release:
     runs-on: ubuntu-latest
-    env:
-      KEY_FILE: ${{ runner.temp }}/crx-key.pem
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -42,8 +40,8 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s\n' "${CRX_PRIVATE_KEY}" > "${KEY_FILE}"
-          if ! openssl pkey -in "${KEY_FILE}" -noout >/dev/null 2>&1; then
+          printf '%s\n' "${CRX_PRIVATE_KEY}" > "${RUNNER_TEMP}/crx-key.pem"
+          if ! openssl pkey -in "${RUNNER_TEMP}/crx-key.pem" -noout >/dev/null 2>&1; then
             echo "::error::CRX_PRIVATE_KEY is not a valid PEM private key."
             exit 1
           fi
@@ -141,7 +139,7 @@ jobs:
 
           EXT_ID="$(node .github/scripts/pack-crx3.mjs \
             --zip "${DIST}/${ZIP_NAME}" \
-            --key "${KEY_FILE}" \
+            --key "${RUNNER_TEMP}/crx-key.pem" \
             --out "${DIST}/${CRX_NAME}" \
             --xml-out "${DIST}/update.xml" \
             --version "${VERSION}" \
@@ -212,4 +210,4 @@ jobs:
 
       - name: Cleanup signing key
         if: always()
-        run: rm -f "${KEY_FILE}"
+        run: rm -f "${RUNNER_TEMP}/crx-key.pem"
